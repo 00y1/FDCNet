@@ -4,7 +4,7 @@ import torch.nn.functional as F
 import math
 
 
-# ==================== 小波变换模块 ====================
+
 class DWT2d(nn.Module):
     def __init__(self):
         super().__init__()
@@ -47,7 +47,7 @@ class IDWT2d(nn.Module):
         return ll_up + lh_up + hl_up + hh_up
 
 
-# ==================== 可逆卷积块 ====================
+
 class ConvBlock(nn.Module):
     def __init__(self, dim):
         super().__init__()
@@ -100,7 +100,7 @@ class FrequencyInvertibleGenerator(nn.Module):
         return y
 
 
-# ==================== HH增强模块 ====================
+
 class HHEnhance(nn.Module):
     def __init__(self, dim):
         super().__init__()
@@ -108,12 +108,12 @@ class HHEnhance(nn.Module):
         self.alpha = nn.Parameter(torch.tensor(0.2))
 
     def forward(self, x):
-        # 修改：限制alpha范围在[0, 0.5]
+       
         alpha_bounded = torch.sigmoid(self.alpha) * 0.5
         return x + alpha_bounded * self.conv(x)
 
 
-# ==================== 方向性位置编码 ====================
+
 class DirectionalPosEmbed(nn.Module):
     def __init__(self, subband_type, embed_dim, max_h=256, max_w=256):
         super().__init__()
@@ -132,7 +132,7 @@ class DirectionalPosEmbed(nn.Module):
         return x + pos
 
 
-# ==================== 窗口注意力 ====================
+
 class WindowESSAttn(nn.Module):
     def __init__(self, dim, window_size=4):
         super().__init__()
@@ -164,7 +164,7 @@ class WindowESSAttn(nn.Module):
         return out.view(B, H * W, C)
 
 
-# ==================== 二阶全局注意力 ====================
+
 class ESSAttn(nn.Module):
     def __init__(self, dim):
         super().__init__()
@@ -197,7 +197,7 @@ class ESSAttn(nn.Module):
         return attn
 
 
-# ==================== 可逆方向性注意力 (解锁特征天花板) ====================
+
 class ReversibleDirectionalESSAttn(nn.Module):
     def __init__(self, dim, subband_type='LL', max_h=256, max_w=256):
         super().__init__()
@@ -206,7 +206,7 @@ class ReversibleDirectionalESSAttn(nn.Module):
         self.attn_G = WindowESSAttn(half_dim, window_size=4)
         self.pos_embed = DirectionalPosEmbed(subband_type, dim, max_h, max_w)
 
-        # 升级为通道级门控，初始放大 2.0 倍，彻底释放网络提取高频特征的能力
+       
         self.gate_F = nn.Parameter(torch.ones(1, 1, half_dim) * 2.0)
         self.gate_G = nn.Parameter(torch.ones(1, 1, half_dim) * 2.0)
 
@@ -232,15 +232,14 @@ class ReversibleDirectionalESSAttn(nn.Module):
         return torch.cat([x1, x2], dim=-1)
 
 
-# ==================== 频域分支 ====================
 class FreqBranch(nn.Module):
     def __init__(self, dim):
         super().__init__()
         self.dwt = DWT2d()
 
-        # 新增：输入平滑，过滤对抗扰动的高频噪声
+     
         self.input_smooth = nn.Sequential(
-            nn.Conv2d(dim, dim, 3, 1, 1, groups=dim),  # 深度可分离，轻量
+            nn.Conv2d(dim, dim, 3, 1, 1, groups=dim),  
             nn.GroupNorm(num_groups=min(8, dim // 4), num_channels=dim)
         )
 
@@ -260,13 +259,13 @@ class FreqBranch(nn.Module):
             nn.PixelShuffle(2)
         )
 
-        # freq_gate初始化更小，减少初期影响
+  
         self.freq_gate = nn.Parameter(torch.tensor(0.05))
 
     def forward(self, x):
-        # 先平滑再DWT，过滤对抗扰动
+    
         x_smooth = self.input_smooth(x)
-        ll, lh, hl, hh = self.dwt(x_smooth)  # 用平滑后的输入做DWT
+        ll, lh, hl, hh = self.dwt(x_smooth)  
         B, C, H, W = ll.shape
 
         def process(f, inv, attn):
@@ -284,11 +283,11 @@ class FreqBranch(nn.Module):
         subband_cat = torch.cat([ll_out, lh_out, hl_out, hh_out], dim=1)
         freq_feat = self.upsample(subband_cat)
 
-        # 残差加回原始x（未平滑的），保持原始信息
+     
         return x + torch.sigmoid(self.freq_gate) * freq_feat
 
 
-# ==================== ARB模块 ====================
+
 class Convdown(nn.Module):
     def __init__(self, dim):
         super().__init__()
@@ -298,7 +297,7 @@ class Convdown(nn.Module):
             nn.Conv2d(dim * 2, dim * 2, 3, 1, 1), nn.LeakyReLU(0.2), nn.Dropout2d(0.1),
             nn.Conv2d(dim * 2, dim, 1, 1, 0)
         )
-        # 自适应GroupNorm，保证num_groups能整除dim且每组至少4个通道
+  
         num_groups = min(8, dim // 4)
         self.norm = nn.GroupNorm(num_groups=num_groups, num_channels=dim)
 
@@ -312,7 +311,7 @@ class Convup(Convdown):
     pass
 
 
-# ==================== DRM ====================
+
 class Downsample(nn.Sequential):
     def __init__(self, scale, num_feat):
         m = []
@@ -357,7 +356,6 @@ class ESSA(nn.Module):
         return self.conv_last(self.blockup(self.conv_first(x)))
 
 
-# ==================== U-Net ====================
 class Conv(nn.Module):
     def __init__(self, C_in, C_out):
         super().__init__()
@@ -390,33 +388,28 @@ class UpSampling(nn.Module):
         return torch.cat((x, r), 1)
 
 
-# ==================== 增强型引导动态直方图展平模块 (Enhanced Guided-DTC) ====================
 class DynamicToneCurve(nn.Module):
-    def __init__(self, in_channels, num_iterations=3):  # [修改1]：迭代次数增至 3，放大拉伸物理极限
+    def __init__(self, in_channels, num_iterations=3):  
         super().__init__()
         self.num_iterations = num_iterations
-        # [修改2]：输入通道激增！特征(16) + base_img(1) + ir(1) + vis(1) + max_img(1) = 20
         self.curve_net = nn.Sequential(
-            nn.Conv2d(in_channels + 4, 32, 3, 1, 1),  # 稍微加宽，增加网络对比特征的计算能力
+            nn.Conv2d(in_channels + 4, 32, 3, 1, 1),  
             nn.LeakyReLU(0.2, inplace=True),
             nn.Conv2d(32, 16, 3, 1, 1),
             nn.LeakyReLU(0.2, inplace=True),
             nn.Conv2d(16, 1, 3, 1, 1),
-            nn.Tanh()  # 依然安全锁死在 [-1, 1]
+            nn.Tanh()  
         )
 
     def forward(self, x_feat, x_out, ir_img, vis_img):
-        # 1. 显式计算 Loss 函数最渴望的“满分答案”
+      
         max_img = torch.max(ir_img, vis_img)
 
-        # 2. 开天眼拼接：深层特征 + 当前底图 + 两张原图 + 满分答案
-        # 此时网络在通道维度能直接做减法 (max_img - x_out)，瞬间算出需要多大的 alpha！
+    
         curve_input = torch.cat([x_feat, x_out, ir_img, vis_img, max_img], dim=1)
 
-        # 3. 预测极其精准、激进的拉伸参数 alpha
         alpha = self.curve_net(curve_input)
 
-        # 4. 执行三次高阶非线性拉伸，强行展平直方图，拉爆 EN 和 SD！
         enhanced = x_out
         for _ in range(self.num_iterations):
             enhanced = enhanced + alpha * enhanced * (1.0 - enhanced)
@@ -424,7 +417,7 @@ class DynamicToneCurve(nn.Module):
         return enhanced
 
 
-# ==================== U-Net ====================
+
 class ESSA_UNet(nn.Module):
     def __init__(self):
         super().__init__()
@@ -455,7 +448,6 @@ class ESSA_UNet(nn.Module):
         self.Th = nn.Sigmoid()
         self.pred = nn.Conv2d(16, 1, 3, 1, 1)
 
-        # 初始化 DTC 模块
         self.dtc = DynamicToneCurve(in_channels=16)
 
     def forward(self, x1, x2):
@@ -474,11 +466,10 @@ class ESSA_UNet(nn.Module):
         O3 = self.C8(self.U3(O2, R2))
         O4 = self.C9(self.U4(O3, R1))
 
-        # 1. 基础图像
+
         base_img = self.Th(self.pred(O4))
 
-        # 2. 引导型曲线拉伸：把原图传进去当"向导"
+
         final_img = self.dtc(O4, base_img, ir, vis_y)
 
-        # 3. 只输出一张最终图！完美适配你原本的 Loss 代码！
         return final_img
