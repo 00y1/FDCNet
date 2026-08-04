@@ -3,7 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from pytorch_msssim import ssim
 
-# ==================== 基础损失 (MSE + SSIM) ====================
+
 class fusion_loss_adv(nn.Module):
     def __init__(self):
         super(fusion_loss_adv, self).__init__()
@@ -14,7 +14,7 @@ class fusion_loss_adv(nn.Module):
         loss_total = 100 * loss_mse + 100 * loss_ssim
         return loss_total, loss_mse, loss_ssim
 
-# ==================== 频域模块 ====================
+
 class DWT2d(nn.Module):
     def __init__(self):
         super().__init__()
@@ -40,7 +40,7 @@ class DWT2d(nn.Module):
         hh_out = F.conv2d(x, hh.repeat(c, 1, 1, 1), stride=2, groups=c)
         return ll_out, lh_out, hl_out, hh_out
 
-# ==================== 频域损失 ====================
+
 class FrequencyContentLoss(nn.Module):
     def __init__(self, lambda_low=1.0, lambda_struct=0.5, lambda_high_cap=0.1):
         super().__init__()
@@ -54,14 +54,13 @@ class FrequencyContentLoss(nn.Module):
         ir_ll, ir_lh, ir_hl, ir_hh = self.dwt(img_ir)
         vis_ll, vis_lh, vis_hl, vis_hh = self.dwt(img_vis)
 
-        # 低频：均值约束
+
         loss_low = F.l1_loss(f_ll, (ir_ll + vis_ll) / 2)
 
-        # 结构约束
+ 
         loss_struct = F.l1_loss(img_fusion, torch.max(img_ir, img_vis))
 
-        # 高频上界约束：融合的高频不能超过两个源图像高频的最大值
-        # 这是一个软上界，只惩罚超出的部分
+
         max_lh = torch.max(ir_lh.abs(), vis_lh.abs())
         max_hl = torch.max(ir_hl.abs(), vis_hl.abs())
         max_hh = torch.max(ir_hh.abs(), vis_hh.abs())
@@ -76,7 +75,7 @@ class FrequencyContentLoss(nn.Module):
                 self.lambda_struct * loss_struct +
                 self.lambda_high_cap * loss_high_cap)
 
-# ==================== 组合损失 ====================
+
 class CombinedLoss(nn.Module):
     def __init__(self, alpha_max=0.46, k=7e-4):
         super().__init__()
@@ -111,7 +110,7 @@ class CombinedLoss(nn.Module):
 
         with torch.no_grad():
             ratio = base_total.detach() / (freq_total_norm.detach() + 1e-6)
-            balance = torch.clamp(ratio, 1.0, 1.2)  # 再缩小动态范围
+            balance = torch.clamp(ratio, 1.0, 1.2) 
             warm = torch.clamp(self.step / 2000, 0, 1)
             warm = warm.to(device)
             balance = balance.to(device)
@@ -120,7 +119,7 @@ class CombinedLoss(nn.Module):
         total = base_total + alpha * balance * freq_total_norm
         return total, base_total, freq_total
 
-# ==================== 对抗损失 ====================
+
 class AdversarialTotalLoss(nn.Module):
     def __init__(self, alpha=0.5):
         super().__init__()
